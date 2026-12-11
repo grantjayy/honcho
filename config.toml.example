@@ -1,7 +1,12 @@
-# Honcho Configuration File
-# This file demonstrates all available configuration options.
-# Copy this to config.toml and modify as needed.
-# Environment variables will override these values.
+# Honcho Oren configuration file
+# These are the settings that Honcho Oren runs: the models, reasoning effort,
+# workers and limits. Copy this file to config.toml and put the API keys that
+# it names (api_key_env) in .env. Environment variables override these values.
+#
+# Keys used here (see README.md, "Honcho Oren"):
+#   OPENROUTER_API_KEY  deriver, dialectic, summary, dream (OpenRouter)
+#   VOYAGE_API_KEY      embeddings and reranking (Voyage AI)
+#   CEREBRAS_API_KEY    fallback for the minimal and low dialectic levels
 
 # Application-level settings
 [app]
@@ -35,7 +40,7 @@ POOL_CLASS = "default"
 POOL_PRE_PING = true
 POOL_SIZE = 10
 MAX_OVERFLOW = 20
-POOL_TIMEOUT = 5  # seconds a pooled checkout waits for a free connection (QueuePool only)
+POOL_TIMEOUT = 30  # seconds a pooled checkout waits for a free connection (QueuePool only)
 POOL_RECYCLE = 300  # seconds
 POOL_USE_LIFO = true
 SQL_DEBUG = false
@@ -60,49 +65,55 @@ JWT_SECRET = "your-secret-key-here"  # Must be set if USE_AUTH is true
 ENABLED = false
 DSN = ""
 RELEASE = ""
-ENVIRONMENT = "development"
-TRACES_SAMPLE_RATE = 0.1
-PROFILES_SAMPLE_RATE = 0.1
+ENVIRONMENT = "local"
+TRACES_SAMPLE_RATE = 0.0
+PROFILES_SAMPLE_RATE = 0.0
 
 # LLM settings
 [llm]
-DEFAULT_MAX_TOKENS = 2500
-MAX_TOOL_OUTPUT_CHARS = 10000  # Max chars for tool output (~2500 tokens)
-MAX_MESSAGE_CONTENT_CHARS = 2000  # Max chars per message in tool results
+DEFAULT_MAX_TOKENS = 16384
+MAX_TOOL_OUTPUT_CHARS = 20000  # Max chars for tool output (~5000 tokens)
+MAX_MESSAGE_CONTENT_CHARS = 5000  # Max chars per message in tool results
 
 # API Keys for LLM providers (set the ones you need)
 # Supported transports: openai, anthropic, gemini
 # Base URLs are set per-module via model_config.overrides.base_url
-# Built-in text-generation defaults use openai / gpt-5.4-mini.
-# Embeddings default to openai / text-embedding-3-small.
-OPENAI_API_KEY = "your-api-key-here"
+# Every model below names its own key with overrides.api_key_env, so the
+# global keys stay unset. A model section without overrides would use them.
+# OPENAI_API_KEY = "your-api-key-here"
 # ANTHROPIC_API_KEY = "your-api-key"
 # GEMINI_API_KEY = "your-api-key"
 
 # Embedding settings
+# voyage-4-large returns 1024 dimensions. A new database is created at 1536,
+# so run scripts/configure_embeddings.py once after the first migration.
 [embedding]
-VECTOR_DIMENSIONS = 1536
-MAX_INPUT_TOKENS = 8192
-MAX_TOKENS_PER_REQUEST = 300000
+VECTOR_DIMENSIONS = 1024
+MAX_INPUT_TOKENS = 32000
+MAX_TOKENS_PER_REQUEST = 120000
 
 [embedding.model_config]
-transport = "openai"
-model = "text-embedding-3-small"
+transport = "voyage"
+model = "voyage-4-large"
+# "never": do not send output_dimension; the model default (1024) applies.
+dimensions_mode = "never"
+query_input_type = "query"
+document_input_type = "document"
+output_dtype = "float"
 # Optional provider request input cap. Useful for OpenAI-compatible embedding
 # APIs with smaller limits, such as DashScope text-embedding-v4.
 # max_batch_size = 10
 # Optional client HTTP timeout in seconds (OpenAI + Gemini).
 # timeout = 90.0
 
-# Optional module-level endpoint overrides
-# [embedding.model_config.overrides]
-# base_url = "https://embedding-proxy.internal.example/v1"
-# api_key_env = "EMBEDDING_CUSTOM_API_KEY"
+[embedding.model_config.overrides]
+base_url = "https://api.voyageai.com/v1"
+api_key_env = "VOYAGE_API_KEY"
 
 # Deriver settings
 [deriver]
 ENABLED = true
-WORKERS = 1
+WORKERS = 32
 POLLING_SLEEP_INTERVAL_SECONDS = 1.0
 # Adaptive polling: when idle/erroring, the sleep interval grows from
 # POLLING_SLEEP_INTERVAL_SECONDS toward POLLING_SLEEP_MAX_INTERVAL_SECONDS by
@@ -129,35 +140,37 @@ MAX_INPUT_TOKENS = 25000
 MAX_CUSTOM_INSTRUCTIONS_TOKENS = 2000
 WORKING_REPRESENTATION_MAX_OBSERVATIONS = 100
 REPRESENTATION_BATCH_WORK_UNIT_TARGET_TOKENS = 512  # Min tokens a work unit accumulates before the deriver claims it; 0 disables the gate
-REPRESENTATION_BATCH_TARGET_INPUT_TOKENS = 1024  # Max context-window tokens per deriver LLM call
+REPRESENTATION_BATCH_TARGET_INPUT_TOKENS = 8192  # Max context-window tokens per deriver LLM call
 REPRESENTATION_BATCH_MAX_AGE_SECONDS = 1800
-FLUSH_ENABLED = false  # Bypass batch token threshold, process work immediately
+FLUSH_ENABLED = true  # Bypass batch token threshold, process work immediately
 
+# One call per batch of new messages. The contributor tier is Meta's discounted
+# mode: Meta may use the prompts to train its models. Use meta/muse-spark-1.2
+# for the standard mode.
 [deriver.model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "meta/muse-spark-1.2-contributor"
+thinking_effort = "medium"
+max_output_tokens = 16000
 # temperature = 0.0
-# thinking_effort = "minimal"
 # thinking_budget_tokens = 1024
-# max_output_tokens = 4096
 
-# Optional module-level endpoint overrides
-# transport = "openai"
-# model = "my-local-model"
-# [deriver.model_config.overrides]
-# base_url = "https://llm.internal.example/v1"
-# api_key_env = "DERIVER_CUSTOM_API_KEY"
-
-# Optional fallback model
-# [deriver.model_config.fallback]
-# transport = "anthropic"
-# model = "claude-haiku-4-5"
-# [deriver.model_config.fallback.overrides]
-# base_url = "https://llm-backup.internal.example/v1"
-# api_key_env = "DERIVER_CUSTOM_BACKUP_API_KEY"
+[deriver.model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 # [deriver.model_config.overrides.provider_params]
 # verbosity = "low"
 # timeout = 3600.0
+
+[deriver.model_config.fallback]
+transport = "openai"
+model = "x-ai/grok-4.3"
+thinking_effort = "medium"
+max_output_tokens = 16000
+
+[deriver.model_config.fallback.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 # Peer card settings
 [peer_card]
@@ -174,14 +187,30 @@ BRIEF_ENABLED = false
 
 # Per-level settings for reasoning levels
 # MAX_OUTPUT_TOKENS is optional per level; if not set, uses global MAX_OUTPUT_TOKENS
+# Every level runs Muse Wonder at high effort. Dialectic runs only when a
+# client calls the chat endpoint.
 [dialectic.levels.minimal]
-MAX_TOOL_ITERATIONS = 1
-MAX_OUTPUT_TOKENS = 250
+MAX_TOOL_ITERATIONS = 3
+# With 250, reasoning models spent the budget thinking and returned no answer.
+MAX_OUTPUT_TOKENS = 8192
 TOOL_CHOICE = "auto"
 
 [dialectic.levels.minimal.model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "meta/muse-wonder"
+thinking_effort = "high"
+
+[dialectic.levels.minimal.model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[dialectic.levels.minimal.model_config.fallback]
+transport = "openai"
+model = "gpt-oss-120b"
+
+[dialectic.levels.minimal.model_config.fallback.overrides]
+base_url = "https://api.cerebras.ai/v1"
+api_key_env = "CEREBRAS_API_KEY"
 
 [dialectic.levels.low]
 MAX_TOOL_ITERATIONS = 5
@@ -189,36 +218,88 @@ TOOL_CHOICE = "auto"
 
 [dialectic.levels.low.model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "meta/muse-wonder"
+thinking_effort = "high"
+
+[dialectic.levels.low.model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[dialectic.levels.low.model_config.fallback]
+transport = "openai"
+model = "gpt-oss-120b"
+
+[dialectic.levels.low.model_config.fallback.overrides]
+base_url = "https://api.cerebras.ai/v1"
+api_key_env = "CEREBRAS_API_KEY"
 
 [dialectic.levels.medium]
 MAX_TOOL_ITERATIONS = 2
 
 [dialectic.levels.medium.model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "meta/muse-wonder"
+thinking_effort = "high"
+
+[dialectic.levels.medium.model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[dialectic.levels.medium.model_config.fallback]
+transport = "openai"
+model = "x-ai/grok-4.3"
+thinking_effort = "medium"
+
+[dialectic.levels.medium.model_config.fallback.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 [dialectic.levels.high]
 MAX_TOOL_ITERATIONS = 4
 
 [dialectic.levels.high.model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "meta/muse-wonder"
+thinking_effort = "high"
+
+[dialectic.levels.high.model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[dialectic.levels.high.model_config.fallback]
+transport = "openai"
+model = "openai/gpt-5.5"
+thinking_effort = "medium"
+
+[dialectic.levels.high.model_config.fallback.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 [dialectic.levels.max]
 MAX_TOOL_ITERATIONS = 10
 
 [dialectic.levels.max.model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "meta/muse-wonder"
+thinking_effort = "high"
 
-# [dialectic.levels.max.model_config.fallback]
-# transport = "gemini"
-# model = "gemini-2.5-pro"
+[dialectic.levels.max.model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[dialectic.levels.max.model_config.fallback]
+transport = "openai"
+model = "openai/gpt-5.5"
+thinking_effort = "high"
+
+[dialectic.levels.max.model_config.fallback.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 # Summary settings
+# Off: session summaries are not used. Turn on to get short and long summaries.
 [summary]
-ENABLED = true
+ENABLED = false
 MESSAGES_PER_SHORT_SUMMARY = 20
 MESSAGES_PER_LONG_SUMMARY = 60
 MAX_TOKENS_SHORT = 1500
@@ -227,9 +308,13 @@ MAX_INPUT_TOKENS = 100000
 
 [summary.model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
-# thinking_effort = "minimal"
+model = "x-ai/grok-4.3"
+thinking_effort = "medium"
 # thinking_budget_tokens = 1024
+
+[summary.model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 # [summary.model_config.fallback]
 # transport = "anthropic"
@@ -240,7 +325,7 @@ model = "gpt-5.4-mini"
 ENABLED = true
 DOCUMENT_THRESHOLD = 50
 IDLE_TIMEOUT_MINUTES = 60
-MIN_HOURS_BETWEEN_DREAMS = 8
+MIN_HOURS_BETWEEN_DREAMS = 4
 ENABLED_TYPES = ["omni"]
 # Card-refresh dreams only
 MAX_TOOL_ITERATIONS = 20
@@ -256,13 +341,25 @@ NOTES_MAX_TOKENS = 3000
 HISTORY_ENABLED = true
 # HISTORY_RETENTION_DAYS = 30  # default: unset, history is kept forever
 
+# A dream runs two agents with tools: deduction, then induction. The deduction
+# model uses Meta's contributor tier (see the deriver note above).
 [dream.deduction_model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "meta/muse-spark-1.3-contributor"
+thinking_effort = "high"
+
+[dream.deduction_model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 [dream.induction_model_config]
 transport = "openai"
-model = "gpt-5.4-mini"
+model = "openai/gpt-6-luna"
+thinking_effort = "high"
+
+[dream.induction_model_config.overrides]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 # Surprisal-based sampling subsystem
 [dream.surprisal]
@@ -299,7 +396,7 @@ MAX_BUFFER_SIZE = 10000
 
 # Cache settings
 [cache]
-ENABLED = false
+ENABLED = true
 URL = "redis://localhost:6379/0?suppress=true"
 # NAMESPACE = "honcho"  # Inherits from app.NAMESPACE if not set
 DEFAULT_TTL_SECONDS = 300
