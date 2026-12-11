@@ -444,12 +444,19 @@ def test_config_toml_example_uses_nested_model_config_sections() -> None:
     assert minimal_level.MAX_OUTPUT_TOKENS == 8192
     assert minimal_level.TOOL_CHOICE == "auto"
     assert minimal_level.MODEL_CONFIG.fallback is not None
-    assert minimal_level.MODEL_CONFIG.fallback.model == "gpt-oss-120b"
+    assert minimal_level.MODEL_CONFIG.fallback.model == "openai/gpt-oss-120b"
     assert (
         minimal_level.MODEL_CONFIG.fallback.overrides.base_url
-        == "https://api.cerebras.ai/v1"
+        == "https://openrouter.ai/api/v1"
+    )
+    assert (
+        minimal_level.MODEL_CONFIG.fallback.overrides.api_key_env
+        == "OPENROUTER_API_KEY"
     )
     assert low_level.TOOL_CHOICE == "auto"
+    assert low_level.MODEL_CONFIG.fallback is not None
+    assert low_level.MODEL_CONFIG.fallback.model == "openai/gpt-oss-120b"
+    assert low_level.MODEL_CONFIG.fallback.overrides.api_key_env == "OPENROUTER_API_KEY"
     assert max_level.MODEL_CONFIG.model == "meta/muse-wonder"
     assert max_level.MODEL_CONFIG.fallback is not None
     assert max_level.MODEL_CONFIG.fallback.model == "openai/gpt-5.5"
@@ -482,7 +489,7 @@ def test_env_template_lists_every_key_the_example_config_names() -> None:
         return []
 
     named = set(key_names(config_data))
-    assert named == {"OPENROUTER_API_KEY", "VOYAGE_API_KEY", "CEREBRAS_API_KEY"}
+    assert named == {"OPENROUTER_API_KEY", "VOYAGE_API_KEY"}
     for name in named:
         assert f"\n{name}=" in env_template
 

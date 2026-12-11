@@ -6,7 +6,6 @@
 # Keys used here (see README.md, "Honcho Oren"):
 #   OPENROUTER_API_KEY  deriver, dialectic, summary, dream (OpenRouter)
 #   VOYAGE_API_KEY      embeddings and reranking (Voyage AI)
-#   CEREBRAS_API_KEY    fallback for the minimal and low dialectic levels
 
 # Application-level settings
 [app]
@@ -58,7 +57,8 @@ MIGRATION_LOCK_WAIT_SECONDS = 300
 # Authentication settings
 [auth]
 USE_AUTH = false
-JWT_SECRET = "your-secret-key-here"  # Must be set if USE_AUTH is true
+# Before USE_AUTH = true, generate a secret (openssl rand -hex 32) and set
+# AUTH_JWT_SECRET in .env. Honcho signs and checks every token with it.
 
 # Sentry settings
 [sentry]
@@ -188,7 +188,7 @@ BRIEF_ENABLED = false
 # Per-level settings for reasoning levels
 # MAX_OUTPUT_TOKENS is optional per level; if not set, uses global MAX_OUTPUT_TOKENS
 # Every level runs Muse Wonder at high effort. Dialectic runs only when a
-# client calls the chat endpoint.
+# client calls peer or workspace chat.
 [dialectic.levels.minimal]
 MAX_TOOL_ITERATIONS = 3
 # With 250, reasoning models spent the budget thinking and returned no answer.
@@ -206,11 +206,11 @@ api_key_env = "OPENROUTER_API_KEY"
 
 [dialectic.levels.minimal.model_config.fallback]
 transport = "openai"
-model = "gpt-oss-120b"
+model = "openai/gpt-oss-120b"
 
 [dialectic.levels.minimal.model_config.fallback.overrides]
-base_url = "https://api.cerebras.ai/v1"
-api_key_env = "CEREBRAS_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 [dialectic.levels.low]
 MAX_TOOL_ITERATIONS = 5
@@ -227,11 +227,11 @@ api_key_env = "OPENROUTER_API_KEY"
 
 [dialectic.levels.low.model_config.fallback]
 transport = "openai"
-model = "gpt-oss-120b"
+model = "openai/gpt-oss-120b"
 
 [dialectic.levels.low.model_config.fallback.overrides]
-base_url = "https://api.cerebras.ai/v1"
-api_key_env = "CEREBRAS_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
 
 [dialectic.levels.medium]
 MAX_TOOL_ITERATIONS = 2
