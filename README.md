@@ -1,3 +1,173 @@
+# Honcho Oren
+
+Honcho Oren is a fork of [Honcho](https://github.com/plastic-labs/honcho), the memory server for AI agents from Plastic Labs. It ships the models and limits that we run as Hermes Agent memory, with better search on top. It keeps the upstream API, so any Honcho client works with it.
+
+## Why
+
+- Focused searches return the most relevant conclusions. Honcho Oren reranks the vector candidates with Voyage AI before it picks the top results.
+- Filtered vector searches return the full count. Upstream stops after 40 index candidates, so a 75-row search for one peer returned 17 to 38 rows.
+- The deriver does not lose a batch when a reasoning model spends its whole output budget on thinking. The empty answer now triggers a retry and then the fallback model.
+- Every LLM call attempt writes one log line with the model, effort, attempt and token counts. You can price your usage from the logs.
+- `config.toml.example` holds the settings that we run, on public API endpoints.
+
+## Requirements
+
+- Docker with Docker Compose v2.
+- An [OpenRouter](https://openrouter.ai) key (`OPENROUTER_API_KEY`) for the deriver, dialectic, summary and dream models.
+- A [Voyage AI](https://www.voyageai.com) key (`VOYAGE_API_KEY`) for embeddings and reranking. Every embedding call fails without it.
+- A [Cerebras](https://cloud.cerebras.ai) key (`CEREBRAS_API_KEY`), optional. Only the fallback for the `minimal` and `low` dialectic levels uses it.
+
+Honcho Oren does not need Hermes Agent. To use it as Hermes memory, see [Use it from Hermes Agent](#use-it-from-hermes-agent).
+
+## Install with Docker Compose
+
+1. Clone the repository.
+
+   ```bash
+   git clone https://github.com/grantjayy/honcho-oren.git
+   cd honcho-oren
+   ```
+
+2. Copy the configuration. The Docker image includes `config.toml`, so rebuild the image after you change it.
+
+   ```bash
+   cp config.toml.example config.toml
+   cp .env.template .env
+   cp docker-compose.yml.example docker-compose.yml
+   ```
+
+3. Put your keys in `.env`: `OPENROUTER_API_KEY`, `VOYAGE_API_KEY` and, if you have one, `CEREBRAS_API_KEY`.
+
+4. Create the log folder. The containers run as a user without root rights, so the folder must be writable by everyone.
+
+   ```bash
+   mkdir -p logs && chmod a+rwx logs
+   ```
+
+5. Build the image and create the database schema.
+
+   ```bash
+   docker compose build
+   docker compose run --rm --entrypoint /app/.venv/bin/python api scripts/provision_db.py
+   ```
+
+6. Set the vector columns to 1024 dimensions. A new database starts at 1536, and the API refuses to start until the columns match `VECTOR_DIMENSIONS`.
+
+   ```bash
+   docker compose run --rm --entrypoint /app/.venv/bin/python api scripts/configure_embeddings.py --yes
+   ```
+
+7. Start the stack and check it.
+
+   ```bash
+   docker compose up -d
+   curl http://127.0.0.1:8000/health
+   ```
+
+   The response is `{"status":"ok"}`. The API listens on `127.0.0.1:8000` only.
+
+An existing Honcho database with 1536-dimension embeddings cannot switch in place. `configure_embeddings.py` refuses when the columns hold vectors. See [Changing Embeddings](docs/v3/contributing/changing-embeddings.mdx) for the rebuild path.
+
+## Configuration
+
+`config.toml.example` sets every model slot. Each slot names its key with `api_key_env`, and `.env.template` lists those keys. Environment variables override the file.
+
+| Slot | Model (effort) | Fallback |
+| --- | --- | --- |
+| Deriver | `meta/muse-spark-1.2-contributor` (medium) | `x-ai/grok-4.3` |
+| Dialectic, every level | `meta/muse-wonder` (high) | see below |
+| Summary (off) | `x-ai/grok-4.3` (medium) | none |
+| Dream deduction | `meta/muse-spark-1.3-contributor` (high) | none |
+| Dream induction | `openai/gpt-6-luna` (high) | none |
+| Embeddings | `voyage-4-large` | none |
+| Rerank | `rerank-2.5` | vector order |
+
+The dialectic fallbacks are `gpt-oss-120b` on Cerebras for `minimal` and `low`, `x-ai/grok-4.3` for `medium`, and `openai/gpt-5.5` for `high` and `max`.
+
+The two `-contributor` models are Meta's discounted mode. In this mode Meta may use your prompts and the replies to train its models. For the standard mode, use `meta/muse-spark-1.2` and `meta/muse-spark-1.3` instead, at a higher price.
+
+Other settings that differ from upstream defaults:
+
+- 32 deriver workers.
+- Deriver batches of up to 8,192 input tokens. They run at once instead of waiting for 512 tokens (`FLUSH_ENABLED`).
+- A dream at most every 4 hours.
+- Summaries off and the Redis cache on.
+
+## Use it from Hermes Agent
+
+Hermes Agent talks to Honcho Oren through the [hermes-honcho-memory](https://github.com/grantjayy/hermes-honcho-memory) plugin.
+
+1. Install the plugin as its README describes.
+2. Select it and point it at your server in the Hermes profile's `config.yaml`:
+
+   ```yaml
+   memory:
+     provider: hermes-honcho-memory
+   hermes-honcho-memory:
+     base_url: http://127.0.0.1:8000
+     workspace_id: hermes
+   ```
+
+3. Set `HONCHO_API_KEY` in the profile's secrets. The plugin does not start without a value. With auth off (the compose default), Honcho ignores the value. With `AUTH_USE_AUTH=true`, create a token:
+
+   ```bash
+   docker compose run --rm --entrypoint /app/.venv/bin/python api scripts/generate_jwt.py --workspace hermes --print-only
+   ```
+
+Keep auth off only while the API listens on `127.0.0.1`.
+
+## How it works
+
+### What this fork changes
+
+A conclusion is a fact that Honcho derives about a peer (a user or an agent). These are the changes from upstream Honcho 3.7.0:
+
+- **Voyage embeddings.** A new `voyage` embedding transport sends `input_type` (query or document) and `output_dtype`. The example uses `voyage-4-large` at 1024 dimensions.
+- **Voyage reranking.** When a peer context request has a `search_query`, Honcho fetches 75 vector candidates, reranks them with `rerank-2.5`, and keeps the top 12. Without a Voyage key, or when the rerank call fails, it keeps the vector order.
+- **Focused peer context.** With a `search_query`, peer context now returns at most 12 conclusions and leaves out the most frequent ones. A request can override this with `search_top_k`, `max_conclusions` or `include_most_frequent`.
+- **Session context rerank.** Session context with a `search_query` uses the same 75-candidate rerank.
+- **Iterative HNSW scan.** Every database connection sets `hnsw.iterative_scan = relaxed_order`. HNSW is the vector index. The scan continues until a filtered search has enough rows. On a copy with 1.1 million rows, 75-row queries ran at 0.25 seconds (95th percentile). The strict order took 16 seconds.
+- **Deriver retry on empty output.** A structured-output call that stops at `max_tokens` with no text raises an error. The retry and fallback chain then runs, instead of saving zero conclusions.
+- **Model call log line.** Each provider attempt logs `LLM_CALL purpose=... model=... effort=... attempt=... fallback=... input_tokens=... output_tokens=...`.
+- **Log files.** When `LOG_DIR` is set, the API and the deriver also write `api.log` and `deriver.log`. Each file rotates at 50 MB and keeps 10 old files. The compose example mounts `./logs` there.
+
+### Which work calls a model
+
+Use this list to estimate cost. The `LLM_CALL` lines in `logs/deriver.log` and `logs/api.log` give the real numbers.
+
+- **Deriver:** one call for each batch of new messages from one speaker in one session. A call reads up to 8,192 tokens of messages and can write up to 16,000 tokens. It saves the conclusions for every peer that observes the speaker.
+- **Embeddings:** one Voyage input for each stored message and each new conclusion, and one for each search query.
+- **Rerank:** one Voyage call for each peer or session context request with a `search_query`.
+- **Dream:** for each observer and observed pair, after 50 new conclusions and 60 minutes without new ones, at most every 4 hours. A dream runs two tool-using agents: deduction (up to 12 tool rounds) and induction (up to 10).
+- **Dialectic:** only when a client calls the chat endpoint (`POST /v3/workspaces/{workspace_id}/peers/{peer_id}/chat`). It runs up to 3, 5, 2, 4 or 10 tool rounds for the `minimal` to `max` levels.
+- **Summary:** off.
+
+OpenRouter list prices on 2026-12-11, in US dollars per million input and output tokens:
+
+- Muse Spark contributor: 0.10 and 0.20.
+- Muse Wonder: 4.00 and 20.00.
+- Grok 4.3: 1.25 and 2.50.
+- GPT-6 Luna: 0.10 and 0.50.
+
+## Tests
+
+The tests need Postgres with pgvector. They create and drop their own databases.
+
+```bash
+uv sync
+DB_CONNECTION_URI=postgresql+psycopg://postgres:postgres@localhost:5432/postgres uv run pytest tests/
+```
+
+The fork's own tests are `tests/utils/test_rerank.py`, `tests/crud/test_document_rerank.py`, `tests/routes/test_session_context_rerank.py`, `tests/test_embedding_client_voyage.py`, `tests/test_hnsw_iterative_scan.py`, `tests/llm/test_structured_output_retry.py`, `tests/llm/test_llm_call_log_line.py` and `tests/telemetry/test_log_files.py`.
+
+## License
+
+AGPL-3.0, the same as upstream Honcho. See [LICENSE](LICENSE). To report a problem with this fork, see [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+---
+
+> **Upstream README.** Everything below this line is the upstream Honcho README. Its links to issues, Discord and the managed service refer to the Plastic Labs project, not to this fork.
+
 <!-- markdownlint-disable MD033 -->
 <div align="center">
   <a href="https://app.honcho.dev" target="_blank">
