@@ -5,7 +5,7 @@ Honcho Oren is a fork of [Honcho](https://github.com/plastic-labs/honcho), the m
 ## Why
 
 - Focused searches return the most relevant conclusions. Honcho Oren reranks the vector candidates with Voyage AI before it picks the top results.
-- Filtered vector searches return the full count. Upstream stops after 40 index candidates, so a 75-row search for one peer returned 17 to 38 rows.
+- Filtered vector searches recover more matches. Upstream stops after 40 index candidates, so a 75-row search for one peer returned 17 to 38 rows.
 - The deriver does not lose a batch when a reasoning model spends its whole output budget on thinking. The empty answer now triggers a retry and then the fallback model.
 - Every LLM call attempt writes one log line with the model, effort, attempt and token counts. You can price your usage from the logs.
 - `config.toml.example` holds the settings that we run, on public API endpoints.
@@ -15,7 +15,6 @@ Honcho Oren is a fork of [Honcho](https://github.com/plastic-labs/honcho), the m
 - Docker with Docker Compose v2.
 - An [OpenRouter](https://openrouter.ai) key (`OPENROUTER_API_KEY`) for the deriver, dialectic, summary and dream models.
 - A [Voyage AI](https://www.voyageai.com) key (`VOYAGE_API_KEY`) for embeddings and reranking. Every embedding call fails without it.
-- A [Cerebras](https://cloud.cerebras.ai) key (`CEREBRAS_API_KEY`), optional. Only the fallback for the `minimal` and `low` dialectic levels uses it.
 
 Honcho Oren does not need Hermes Agent. To use it as Hermes memory, see [Use it from Hermes Agent](#use-it-from-hermes-agent).
 
@@ -36,28 +35,39 @@ Honcho Oren does not need Hermes Agent. To use it as Hermes memory, see [Use it 
    cp docker-compose.yml.example docker-compose.yml
    ```
 
-3. Put your keys in `.env`: `OPENROUTER_API_KEY`, `VOYAGE_API_KEY` and, if you have one, `CEREBRAS_API_KEY`.
+3. Put your keys in `.env`: `OPENROUTER_API_KEY` and `VOYAGE_API_KEY`.
 
-4. Create the log folder. The containers run as a user without root rights, so the folder must be writable by everyone.
-
-   ```bash
-   mkdir -p logs && chmod a+rwx logs
-   ```
-
-5. Build the image and create the database schema.
+4. Build the image.
 
    ```bash
    docker compose build
+   ```
+
+5. Create the log folder and keep it private. The logs hold peer IDs. The containers run as the image's `app` user, which has no root rights.
+
+   On Linux, give the folder to the `app` user:
+
+   ```bash
+   APP_UID=$(docker compose run --rm --no-deps --entrypoint id api -u)
+   mkdir -m 700 logs
+   sudo chown "$APP_UID" logs
+   ```
+
+   Read the logs with `sudo`. On Docker Desktop (macOS or Windows), run only `mkdir -m 700 logs`. Docker Desktop writes to the folder as your own user, and a folder that another user owns fails to mount.
+
+6. Create the database schema.
+
+   ```bash
    docker compose run --rm --entrypoint /app/.venv/bin/python api scripts/provision_db.py
    ```
 
-6. Set the vector columns to 1024 dimensions. A new database starts at 1536, and the API refuses to start until the columns match `VECTOR_DIMENSIONS`.
+7. Set the vector columns to 1024 dimensions. A new database starts at 1536, and the API refuses to start until the columns match `VECTOR_DIMENSIONS`.
 
    ```bash
    docker compose run --rm --entrypoint /app/.venv/bin/python api scripts/configure_embeddings.py --yes
    ```
 
-7. Start the stack and check it.
+8. Start the stack and check it.
 
    ```bash
    docker compose up -d
@@ -82,9 +92,11 @@ An existing Honcho database with 1536-dimension embeddings cannot switch in plac
 | Embeddings | `voyage-4-large` | none |
 | Rerank | `rerank-2.5` | vector order |
 
-The dialectic fallbacks are `gpt-oss-120b` on Cerebras for `minimal` and `low`, `x-ai/grok-4.3` for `medium`, and `openai/gpt-5.5` for `high` and `max`.
+The dialectic fallbacks are `openai/gpt-oss-120b` for `minimal` and `low`, `x-ai/grok-4.3` for `medium`, and `openai/gpt-5.5` for `high` and `max`.
 
 The two `-contributor` models are Meta's discounted mode. In this mode Meta may use your prompts and the replies to train its models. For the standard mode, use `meta/muse-spark-1.2` and `meta/muse-spark-1.3` instead, at a higher price.
+
+Our own setup runs Muse Wonder in Meta's Contributor mode. That mode has no public pay-as-you-go API, so the example uses Standard mode. Standard mode costs about $4 input and $20 output per million tokens. Dialectic runs only on request.
 
 Other settings that differ from upstream defaults:
 
@@ -95,7 +107,7 @@ Other settings that differ from upstream defaults:
 
 ## Use it from Hermes Agent
 
-Hermes Agent talks to Honcho Oren through the [hermes-honcho-memory](https://github.com/grantjayy/hermes-honcho-memory) plugin.
+Hermes Agent talks to Honcho Oren through the [hermes-honcho-memory](https://github.com/grantjayy/hermes-honcho-memory) plugin. The plugin needs [Hermes Agent Oren](https://github.com/grantjayy/hermes-agent-oren) for its shared retrieval query. The server itself works with any Honcho client.
 
 1. Install the plugin as its README describes.
 2. Select it and point it at your server in the Hermes profile's `config.yaml`:
@@ -108,13 +120,22 @@ Hermes Agent talks to Honcho Oren through the [hermes-honcho-memory](https://git
      workspace_id: hermes
    ```
 
-3. Set `HONCHO_API_KEY` in the profile's secrets. The plugin does not start without a value. With auth off (the compose default), Honcho ignores the value. With `AUTH_USE_AUTH=true`, create a token:
+3. Set `HONCHO_API_KEY` in the profile's secrets. The plugin does not start without a value. With auth off (the compose default), Honcho ignores the value.
+
+Keep auth off only while the API listens on `127.0.0.1`. To turn auth on, follow these steps in order:
+
+1. Generate a signing secret. Honcho signs and checks every token with it, so never reuse a value from an example.
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. In `.env`, set `AUTH_JWT_SECRET` to that secret and set `AUTH_USE_AUTH=true`. Then run `docker compose up -d` to restart the containers.
+3. Create a token and put it in `HONCHO_API_KEY`:
 
    ```bash
    docker compose run --rm --entrypoint /app/.venv/bin/python api scripts/generate_jwt.py --workspace hermes --print-only
    ```
-
-Keep auth off only while the API listens on `127.0.0.1`.
 
 ## How it works
 
@@ -126,7 +147,7 @@ A conclusion is a fact that Honcho derives about a peer (a user or an agent). Th
 - **Voyage reranking.** When a peer context request has a `search_query`, Honcho fetches 75 vector candidates, reranks them with `rerank-2.5`, and keeps the top 12. Without a Voyage key, or when the rerank call fails, it keeps the vector order.
 - **Focused peer context.** With a `search_query`, peer context now returns at most 12 conclusions and leaves out the most frequent ones. A request can override this with `search_top_k`, `max_conclusions` or `include_most_frequent`.
 - **Session context rerank.** Session context with a `search_query` uses the same 75-candidate rerank.
-- **Iterative HNSW scan.** Every database connection sets `hnsw.iterative_scan = relaxed_order`. HNSW is the vector index. The scan continues until a filtered search has enough rows. On a copy with 1.1 million rows, 75-row queries ran at 0.25 seconds (95th percentile). The strict order took 16 seconds.
+- **Iterative HNSW scan.** Every database connection sets `hnsw.iterative_scan = relaxed_order`. HNSW is the vector index. The scan keeps reading the index past its first candidates, so a filtered search recovers more matches. It still stops at pgvector's scan limits, so it can return fewer rows than requested. On a copy with 1.1 million rows, 75-row queries ran at 0.25 seconds (95th percentile). The strict order took 16 seconds.
 - **Deriver retry on empty output.** A structured-output call that stops at `max_tokens` with no text raises an error. The retry and fallback chain then runs, instead of saving zero conclusions.
 - **Model call log line.** Each provider attempt logs `LLM_CALL purpose=... model=... effort=... attempt=... fallback=... input_tokens=... output_tokens=...`.
 - **Log files.** When `LOG_DIR` is set, the API and the deriver also write `api.log` and `deriver.log`. Each file rotates at 50 MB and keeps 10 old files. The compose example mounts `./logs` there.
@@ -139,7 +160,7 @@ Use this list to estimate cost. The `LLM_CALL` lines in `logs/deriver.log` and `
 - **Embeddings:** one Voyage input for each stored message and each new conclusion, and one for each search query.
 - **Rerank:** one Voyage call for each peer or session context request with a `search_query`.
 - **Dream:** for each observer and observed pair, after 50 new conclusions and 60 minutes without new ones, at most every 4 hours. A dream runs two tool-using agents: deduction (up to 12 tool rounds) and induction (up to 10).
-- **Dialectic:** only when a client calls the chat endpoint (`POST /v3/workspaces/{workspace_id}/peers/{peer_id}/chat`). It runs up to 3, 5, 2, 4 or 10 tool rounds for the `minimal` to `max` levels.
+- **Dialectic:** only when a client calls peer or workspace chat (`POST /v3/workspaces/{workspace_id}/peers/{peer_id}/chat` or `POST /v3/workspaces/{workspace_id}/chat`). It runs up to 3, 5, 2, 4 or 10 tool rounds for the `minimal` to `max` levels.
 - **Summary:** off.
 
 OpenRouter list prices on 2026-12-11, in US dollars per million input and output tokens:
@@ -151,10 +172,10 @@ OpenRouter list prices on 2026-12-11, in US dollars per million input and output
 
 ## Tests
 
-The tests need Postgres with pgvector. They create and drop their own databases.
+The tests need Postgres 15 with pgvector. CI uses the `pgvector/pgvector:pg15` image. The tests create and drop their own databases. Install every optional extra, because the vector store tests import LanceDB and Qdrant. This is the install that CI runs.
 
 ```bash
-uv sync
+uv sync --all-extras --dev
 DB_CONNECTION_URI=postgresql+psycopg://postgres:postgres@localhost:5432/postgres uv run pytest tests/
 ```
 
