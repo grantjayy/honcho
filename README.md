@@ -32,10 +32,11 @@ Honcho Oren does not need Hermes Agent. To use it as Hermes memory, see [Use it 
    ```bash
    cp config.toml.example config.toml
    cp .env.template .env
+   chmod 600 .env
    cp docker-compose.yml.example docker-compose.yml
    ```
 
-3. Put your keys in `.env`: `OPENROUTER_API_KEY` and `VOYAGE_API_KEY`.
+3. Put your keys in `.env`: `OPENROUTER_API_KEY` and `VOYAGE_API_KEY`. Leave `LLM_OPENAI_API_KEY` unset. Honcho uses it for any model whose own key is empty, and every model in this example runs on OpenRouter.
 
 4. Build the image.
 
@@ -48,8 +49,9 @@ Honcho Oren does not need Hermes Agent. To use it as Hermes memory, see [Use it 
    On Linux, give the folder to the `app` user:
 
    ```bash
+   mkdir -p logs
+   chmod 700 logs
    APP_UID=$(docker compose run --rm --no-deps --entrypoint id api -u)
-   mkdir -m 700 logs
    sudo chown "$APP_UID" logs
    ```
 
@@ -130,7 +132,7 @@ Keep auth off only while the API listens on `127.0.0.1`. To turn auth on, follow
    openssl rand -hex 32
    ```
 
-2. In `.env`, set `AUTH_JWT_SECRET` to that secret and set `AUTH_USE_AUTH=true`. Then run `docker compose up -d` to restart the containers.
+2. Make sure only you can read `.env` (`chmod 600 .env`). In `.env`, set `AUTH_JWT_SECRET` to that secret and set `AUTH_USE_AUTH=true`. Then run `docker compose up -d` to restart the containers.
 3. Create a token and put it in `HONCHO_API_KEY`:
 
    ```bash
