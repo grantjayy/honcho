@@ -428,26 +428,63 @@ def test_config_toml_example_uses_nested_model_config_sections() -> None:
         }
     )
 
-    # config.toml.example ships the same minimal defaults the app uses:
-    # transport=openai, model=gpt-5.4-mini across every text-generation
-    # feature, with embeddings on openai/text-embedding-3-small. Asserting
-    # these keeps the example file and the in-code defaults in lockstep.
+    # config.toml.example ships the settings that Honcho Oren runs. Each model
+    # calls a public endpoint and names its own key, so none of them falls
+    # back to the global LLM_OPENAI_API_KEY.
     assert deriver_config.transport == "openai"
-    assert deriver_config.model == "gpt-5.4-mini"
-    assert deriver_config.thinking_budget_tokens is None
-    assert minimal_level.MODEL_CONFIG.model == "gpt-5.4-mini"
-    assert minimal_level.MODEL_CONFIG.transport == "openai"
+    assert deriver_config.model == "meta/muse-spark-1.2-contributor"
+    assert deriver_config.thinking_effort == "medium"
+    assert deriver_config.max_output_tokens == 16000
+    assert deriver_config.overrides.base_url == "https://openrouter.ai/api/v1"
+    assert deriver_config.overrides.api_key_env == "OPENROUTER_API_KEY"
+    assert deriver_config.fallback is not None
+    assert deriver_config.fallback.model == "x-ai/grok-4.3"
+    assert minimal_level.MODEL_CONFIG.model == "meta/muse-wonder"
+    assert minimal_level.MODEL_CONFIG.thinking_effort == "high"
+    assert minimal_level.MAX_OUTPUT_TOKENS == 8192
     assert minimal_level.TOOL_CHOICE == "auto"
+    assert minimal_level.MODEL_CONFIG.fallback is not None
+    assert minimal_level.MODEL_CONFIG.fallback.model == "gpt-oss-120b"
+    assert (
+        minimal_level.MODEL_CONFIG.fallback.overrides.base_url
+        == "https://api.cerebras.ai/v1"
+    )
     assert low_level.TOOL_CHOICE == "auto"
-    assert max_level.MODEL_CONFIG.model == "gpt-5.4-mini"
-    assert max_level.MODEL_CONFIG.transport == "openai"
-    assert max_level.MODEL_CONFIG.thinking_budget_tokens is None
-    assert embedding_config.transport == "openai"
-    assert embedding_config.model == "text-embedding-3-small"
-    assert summary_config.model == "gpt-5.4-mini"
-    assert summary_config.transport == "openai"
-    assert dream.DEDUCTION_MODEL_CONFIG.model == "gpt-5.4-mini"
-    assert dream.INDUCTION_MODEL_CONFIG.model == "gpt-5.4-mini"
+    assert max_level.MODEL_CONFIG.model == "meta/muse-wonder"
+    assert max_level.MODEL_CONFIG.fallback is not None
+    assert max_level.MODEL_CONFIG.fallback.model == "openai/gpt-5.5"
+    assert max_level.MODEL_CONFIG.fallback.thinking_effort == "high"
+    assert embedding_config.transport == "voyage"
+    assert embedding_config.model == "voyage-4-large"
+    assert embedding_config.dimensions_mode == "never"
+    assert embedding_config.overrides.api_key_env == "VOYAGE_API_KEY"
+    assert config_data["embedding"]["VECTOR_DIMENSIONS"] == 1024
+    assert summary_config.model == "x-ai/grok-4.3"
+    assert config_data["summary"]["ENABLED"] is False
+    assert dream.DEDUCTION_MODEL_CONFIG.model == "meta/muse-spark-1.3-contributor"
+    assert dream.INDUCTION_MODEL_CONFIG.model == "openai/gpt-6-luna"
+
+
+def test_env_template_lists_every_key_the_example_config_names() -> None:
+    root = Path(__file__).resolve().parents[2]
+    config_data = load_toml_config(str(root / "config.toml.example"))
+    env_template = (root / ".env.template").read_text()
+
+    def key_names(node: object) -> list[str]:
+        if isinstance(node, dict):
+            found: list[str] = []
+            for key, value in cast(dict[str, object], node).items():
+                if key == "api_key_env" and isinstance(value, str):
+                    found.append(value)
+                else:
+                    found.extend(key_names(value))
+            return found
+        return []
+
+    named = set(key_names(config_data))
+    assert named == {"OPENROUTER_API_KEY", "VOYAGE_API_KEY", "CEREBRAS_API_KEY"}
+    for name in named:
+        assert f"\n{name}=" in env_template
 
 
 def test_env_template_uses_nested_model_config_keys() -> None:
