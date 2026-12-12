@@ -954,7 +954,6 @@ def test_get_peer_representation_default_max_observations(
     assert "representation" in data
 
 
-
 def test_get_peer_context_search_query_defaults_to_focused_reranked_context(
     client: TestClient, sample_data: tuple[Workspace, Peer]
 ):
@@ -1059,6 +1058,7 @@ def test_get_peer_context_search_query_honors_explicit_blended_options(
     assert call.kwargs["max_observations"] == 100
     assert call.kwargs["semantic_search_overfetch_k"] == 75
     assert call.kwargs["semantic_rerank"] is True
+
 
 def test_search_peer(client: TestClient, sample_data: tuple[Workspace, Peer]):
     """Test the peer search functionality"""
