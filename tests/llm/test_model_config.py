@@ -456,7 +456,10 @@ def test_config_toml_example_uses_nested_model_config_sections() -> None:
     assert low_level.TOOL_CHOICE == "auto"
     assert low_level.MODEL_CONFIG.fallback is not None
     assert low_level.MODEL_CONFIG.fallback.model == "openai/gpt-oss-120b"
-    assert low_level.MODEL_CONFIG.fallback.overrides.base_url == "https://openrouter.ai/api/v1"
+    assert (
+        low_level.MODEL_CONFIG.fallback.overrides.base_url
+        == "https://openrouter.ai/api/v1"
+    )
     assert low_level.MODEL_CONFIG.fallback.overrides.api_key_env == "OPENROUTER_API_KEY"
     assert max_level.MODEL_CONFIG.model == "meta/muse-wonder"
     assert max_level.MODEL_CONFIG.fallback is not None
