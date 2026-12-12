@@ -143,7 +143,7 @@ Keep auth off only while the API listens on `127.0.0.1`. To turn auth on, follow
 
 ### What this fork changes
 
-A conclusion is a fact that Honcho derives about a peer (a user or an agent). These are the changes from upstream Honcho 3.7.0:
+A conclusion is a fact that Honcho derives about a peer (a user or an agent). These are the changes from upstream Honcho 3.8.0:
 
 - **Voyage embeddings.** A new `voyage` embedding transport sends `input_type` (query or document) and `output_dtype`. The example uses `voyage-4-large` at 1024 dimensions.
 - **Voyage reranking.** When a peer context request has a `search_query`, Honcho fetches 75 vector candidates, reranks them with `rerank-2.5`, and keeps the top 12. Without a Voyage key, or when the rerank call fails, it keeps the vector order.
@@ -201,7 +201,7 @@ AGPL-3.0, the same as upstream Honcho. See [LICENSE](LICENSE). To report a probl
 
 ---
 
-![Static Badge](https://img.shields.io/badge/Server-3.7.0-blue)
+![Static Badge](https://img.shields.io/badge/Server-3.8.0-blue)
 [![PyPI version](https://img.shields.io/pypi/v/honcho-ai.svg)](https://pypi.org/project/honcho-ai/)
 [![NPM version](https://img.shields.io/npm/v/@honcho-ai/sdk.svg)](https://npmjs.org/package/@honcho-ai/sdk)
 [![CLI](https://img.shields.io/pypi/v/honcho-cli.svg?label=honcho-cli)](https://pypi.org/project/honcho-cli/)
