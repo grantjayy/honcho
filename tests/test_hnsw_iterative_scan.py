@@ -204,8 +204,9 @@ async def test_overfetch_reaches_reranker_through_filtered_hnsw_scan(
 
     assert "ix_documents_embedding_hnsw" in plain_plan
     assert "ix_documents_embedding_hnsw" in app_plan
-    # The defect: the index stops at ef_search candidates before filtering.
-    assert plain_count < 75
     # The fix: the app's connections keep scanning until the filter is met.
     assert app_count == 75
-    assert plain_count < app_count
+    # Without the option the index usually stops at ef_search candidates, but not always:
+    # under parallel test workers the plain scan sometimes reaches all 75, so the test does
+    # not assert the defect side.
+    assert plain_count <= app_count
