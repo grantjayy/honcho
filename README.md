@@ -143,7 +143,7 @@ Keep auth off only while the API listens on `127.0.0.1`. To turn auth on, follow
 
 ### What this fork changes
 
-A conclusion is a fact that Honcho derives about a peer (a user or an agent). These are the changes from upstream Honcho 3.7.0:
+A conclusion is a fact that Honcho derives about a peer (a user or an agent). These are the changes from upstream Honcho 3.8.0:
 
 - **Voyage embeddings.** A new `voyage` embedding transport sends `input_type` (query or document) and `output_dtype`. The example uses `voyage-4-large` at 1024 dimensions.
 - **Voyage reranking.** When a peer context request has a `search_query`, Honcho fetches 75 vector candidates, reranks them with `rerank-2.5`, and keeps the top 12. Without a Voyage key, or when the rerank call fails, it keeps the vector order.
